@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>E-Waste Tracking DApp</title>
+<script src="https://cdn.jsdelivr.net/npm/ethers@6.7.0/dist/ethers.umd.min.js"></script>
+<style>
+  body { font-family: Arial, sans-serif; max-width: 900px; margin: 20px auto; background: #f0f4f8; color: #222; }
+  h1 { color: #0a7a5c; }
+  .card { background: #fff; border-radius: 10px; padding: 16px; margin: 12px 0; box-shadow: 0 2px 6px rgba(0,0,0,0.1); }
+  input, select, button { padding: 8px; margin: 4px; border-radius: 6px; border: 1px solid #bbb; }
+  button { background: #0a7a5c; color: #fff; border: none; cursor: pointer; }
+  button:hover { background: #095e48; }
+  #log { background: #111; color: #0f0; font-family: monospace; padding: 10px; height: 200px; overflow-y: auto; border-radius: 8px; white-space: pre-wrap; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; }
+  label { min-width: 160px; }
+</style>
+</head>
+<body>
+<h1>&#9851; E-Waste Tracking & Recycling Verification</h1>
+<p>Blockchain-Based E-Waste Tracking System (Sepolia Testnet)</p>
+
+<div class="card">
+  <h3>1. Connect Wallet</h3>
+  <button onclick="connect()">Connect MetaMask</button>
+  <span id="wallet"></span>
+</div>
+
+<div class="card">
+  <h3>2. Contract</h3>
+  <div class="row">
+    <label>Contract Address:</label>
+    <input id="contractAddr" size="45" placeholder="paste deployed contract address here">
+    <button onclick="loadContract()">Load Contract</button>
+  </div>
+  <p>Deploy the contract in Remix (Injected Provider - MetaMask, Sepolia), then paste its address here.</p>
+</div>
+
+<div class="card">
+  <h3>3. Assign Role (Regulator only)</h3>
+  <div class="row">
+    <label>Address:</label><input id="roleAddr" size="45">
+    <label>Role:</label>
+    <select id="roleNum">
+      <option value="1">CONSUMER</option>
+      <option value="2">COLLECTOR</option>
+      <option value="3">TRANSPORTER</option>
+      <option value="4">RECYCLER</option>
+    </select>
+    <button onclick="assignRole()">Assign</button>
+  </div>
+</div>
+
+<div class="card">
+  <h3>4. Register Batch (Consumer only)</h3>
+  <div class="row">
+    <label>Category:</label><input id="cat" placeholder="Laptop">
+    <label>Weight (kg):</label><input id="wt" type="number" placeholder="12">
+    <label>Metadata Hash (IPFS):</label><input id="metaHash" placeholder="QmXyz123...">
+    <button onclick="registerBatch()">Register</button>
+  </div>
+</div>
+
+<div class="card">
+  <h3>5. Transfer Custody (current holder only)</h3>
+  <div class="row">
+    <label>Batch ID:</label><input id="tcId" type="number">
+    <label>To Address:</label><input id="tcTo" size="45">
+    <button onclick="transferCustody()">Transfer</button>
+  </div>
+</div>
+
+<div class="card">
+  <h3>6. Record Processing (Recycler only)</h3>
+  <div class="row">
+    <label>Batch ID:</label><input id="pId" type="number">
+    <label>Materials Hash:</label><input id="pHash" placeholder="QmMat456...">
+    <label>Recovered (kg):</label><input id="pKg" type="number" placeholder="9">
+    <button onclick="recordProcessing()">Record</button>
+  </div>
+</div>
+
+<div class="card">
+  <h3>7. Issue Certificate (Recycler only, once per batch)</h3>
+  <div class="row">
+    <label>Batch ID:</label><input id="cId" type="number">
+    <button onclick="issueCert()">Issue Certificate</button>
+  </div>
+</div>
+
+<div class="card">
+  <h3>8. Audit / Read Batch (anyone)</h3>
+  <div class="row">
+    <label>Batch ID:</label><input id="rId" type="number">
+    <button onclick="readBatch()">Read</button>
+  </div>
+  <div id="batchInfo" style="white-space:pre-wrap; margin-top:8px;"></div>
+</div>
+
+<div class="card">
+  <h3>Activity Log</h3>
+  <div id="log"></div>
+</div>
+
+<script>
+const ABI = [
+  "function roles(address) view returns (uint8)",
+  "function batches(uint256) view returns (uint256 id, string category, uint256 weightKg, address currentHolder, bool processed, bool certified, string metadataHash, string materialsHash, uint256 recoveredKg)",
+  "function nextId() view returns (uint256)",
+  "function certCount() view returns (uint256)",
+  "function assignRole(address a, uint8 r)",
+  "function registerBatch(string category, uint256 weightKg, string metadataHash) returns (uint256)",
+  "function transferCustody(uint256 id, address to)",
+  "function recordProcessing(uint256 id, string materialsHash, uint256 recoveredKg)",
+  "function issueCertificate(uint256 id)",
+  "event BatchRegistered(uint256 id, address by, string metadataHash)",
+  "event CustodyTransferred(uint256 id, address from, address to, uint256 ts)",
+  "event ProcessingRecorded(uint256 id, string materialsHash, uint256 recoveredKg)",
+  "event CertificateIssued(uint256 id, address recycler, uint256 certId)"
+];
+
+let provider, signer, contract;
+
+function log(msg) {
+  document.getElementById('log').textContent += msg + "\n";
+}
+
+async function connect() {
+  if (!window.ethereum) { alert("Install MetaMask!"); return; }
+  await window.ethereum.request({ method: 'eth_requestAccounts' });
+  provider = new ethers.BrowserProvider(window.ethereum);
+  signer = await provider.getSigner();
+  document.getElementById('wallet').textContent = "Connected: " + signer.address;
+  log("Wallet connected: " + signer.address);
+}
+
+async function loadContract() {
+  const addr = document.getElementById('contractAddr').value.trim();
+  contract = new ethers.Contract(addr, ABI, signer);
+  log("Contract loaded at " + addr);
+}
+
+async function run(fn, okMsg) {
+  try {
+    const tx = await fn();
+    log("TX sent: " + tx.hash);
+    await tx.wait();
+    log("OK - " + okMsg);
+  } catch (e) {
+    log("FAILED (reverted): " + (e.reason || e.message).slice(0, 120));
+  }
+}
+
+function assignRole() {
+  const a = document.getElementById('roleAddr').value.trim();
+  const r = document.getElementById('roleNum').value;
+  run(() => contract.assignRole(a, r), "role assigned to " + a);
+}
+
+function registerBatch() {
+  const c = document.getElementById('cat').value;
+  const w = document.getElementById('wt').value;
+  const h = document.getElementById('metaHash').value;
+  run(() => contract.registerBatch(c, w, h), "batch registered");
+}
+
+function transferCustody() {
+  const id = document.getElementById('tcId').value;
+  const to = document.getElementById('tcTo').value.trim();
+  run(() => contract.transferCustody(id, to), "custody transferred to " + to);
+}
+
+function recordProcessing() {
+  const id = document.getElementById('pId').value;
+  const h = document.getElementById('pHash').value;
+  const kg = document.getElementById('pKg').value;
+  run(() => contract.recordProcessing(id, h, kg), "processing recorded");
+}
+
+function issueCert() {
+  const id = document.getElementById('cId').value;
+  run(() => contract.issueCertificate(id), "certificate issued for batch " + id);
+}
+
+async function readBatch() {
+  const id = document.getElementById('rId').value;
+  const b = await contract.batches(id);
+  document.getElementById('batchInfo').textContent =
+    "ID: " + b.id + "\nCategory: " + b.category + "\nWeight: " + b.weightKg +
+    " kg\nCurrent Holder: " + b.currentHolder + "\nProcessed: " + b.processed +
+    "\nCertified: " + b.certified + "\nMetadata Hash: " + b.metadataHash +
+    "\nMaterials Hash: " + b.materialsHash + "\nRecovered: " + b.recoveredKg + " kg";
+  log("Read batch #" + id + " from blockchain");
+}
+</script>
+</body>
+</html>
