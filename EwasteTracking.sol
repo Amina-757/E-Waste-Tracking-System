@@ -33,7 +33,9 @@ contract EwasteTracking {
     event ProcessingRecorded(uint256 id, string materialsHash, uint256 recoveredKg);
     event CertificateIssued(uint256 id, address recycler, uint256 certId);
     event RoleAssigned(address account, Role role);
-
+   constructor() {
+    roles[msg.sender] = Role.REGULATOR;
+}
     modifier onlyRole(Role r) {
         require(roles[msg.sender] == r, "unauthorized");
         _;
